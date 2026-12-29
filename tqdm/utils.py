@@ -64,6 +64,10 @@ def envwrap(name, app="", types=None, is_method=False):
     """
     Basic (env-only) version of [envwrap](https://github.com/tqdm/envwrap).
     Install `envwrap` for config file support.
+
+    The environment is re-read on every call (e.g. so that `TQDM_DISABLE` may be
+    toggled at runtime), skipping the rescan while `os.environ` keeps its size
+    and every previously seen variable keeps its value.
     """
     if types is None:
         types = {}
@@ -71,18 +75,21 @@ def envwrap(name, app="", types=None, is_method=False):
         name = name[:-1]
         warn("Trailing underscore in `name` is automatic", DeprecationWarning, stacklevel=2)
     prefixes = (name, f"{name}_{app}") if app else (name,)
-    env_overrides = {}
-    for prefix in prefixes:
-        prefix = prefix.upper() + "_"
-        i = len(prefix)
-        env_overrides.update(
-            (k[i:].lower(), v) for k, v in os.environ.items() if k.startswith(prefix))
+    prefixes = tuple(prefix.upper() + "_" for prefix in prefixes)
     part = partialmethod if is_method else partial
 
-    def wrap(func):
-        params = signature(func).parameters
-        # ignore unknown env vars
-        overrides = {k: v for k, v in env_overrides.items() if k in params}
+    def scan(params):
+        """`({env var: value}, {param: value})` overrides from `os.environ`"""
+        env = {}
+        overrides = {}
+        for prefix in prefixes:
+            i = len(prefix)
+            for k, v in os.environ.items():
+                if k.startswith(prefix):
+                    env[k] = v
+                    param = k[i:].lower()
+                    if param in params:
+                        overrides[param] = v
         # infer overrides' `type`s
         for k, v in overrides.items():
             for typ in _candidate_types(k, params, types):
@@ -93,16 +100,23 @@ def envwrap(name, app="", types=None, is_method=False):
                 else:
                     break
             # else keep unconverted (`str`)
+        return env, overrides
+
+    def wrap(func):
+        params = signature(func).parameters
         positional = tuple(
             p.name for p in params.values()
             if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD))
-        if overrides.keys().isdisjoint(positional):
-            return part(func, **overrides)
+        cache = (len(os.environ), *scan(params))
 
         @wraps(func)
         def call(*args, **kwargs):
+            nonlocal cache
+            if (len(os.environ) != cache[0]
+                    or any(os.environ.get(k) != v for k, v in cache[1].items())):
+                cache = (len(os.environ), *scan(params))
             supplied = positional[:len(args)]
-            defaults = {k: v for k, v in overrides.items() if k not in supplied}
+            defaults = {k: v for k, v in cache[2].items() if k not in supplied}
             defaults.update(kwargs)
             return func(*args, **defaults)
 

@@ -1,8 +1,11 @@
 import os
 import sys
+from io import StringIO
 from subprocess import check_output  # nosec B404
 
 from pytest import mark
+
+from tqdm import tqdm
 
 
 def env_update(env):
@@ -29,3 +32,18 @@ def test_env_disable(value, expected):
     ('colour', 'red', 'red')])
 def test_env_types(attr, value, expected):
     assert repr(expected) == repr_getattr_tqdm(attr, **{f'TQDM_{attr}': value})
+
+
+def test_env_disable_runtime(monkeypatch):
+    """`TQDM_DISABLE` is honoured even when set after import (#1526)"""
+    monkeypatch.delenv('TQDM_DISABLE', raising=False)
+
+    def disabled():
+        with tqdm(file=StringIO()) as t:
+            return t.disable
+
+    assert not disabled()
+    monkeypatch.setenv('TQDM_DISABLE', '1')
+    assert disabled()
+    monkeypatch.setenv('TQDM_DISABLE', '0')  # same size, new value
+    assert not disabled()

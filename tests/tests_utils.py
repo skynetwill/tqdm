@@ -134,3 +134,27 @@ def test_envwrap_bool(monkeypatch):
         return default_true, default_false, annotated, fallback
 
     assert (False, True, False, True) == func()
+
+
+def test_envwrap_runtime(monkeypatch):
+    """Environment variables are re-read on every call (#1526)"""
+    monkeypatch.delenv('FUNC_A', raising=False)
+    monkeypatch.delenv('FUNC_B', raising=False)
+    monkeypatch.delenv('FUNC_UNUSED', raising=False)
+
+    @envwrap("func")
+    def func(a=1, b=2):
+        return a, b
+
+    assert func() == (1, 2)
+    monkeypatch.setenv('FUNC_A', '3')  # new variable
+    assert func() == (3, 2)
+    monkeypatch.setenv('FUNC_A', '4')  # same size, new value
+    assert func() == (4, 2)
+    monkeypatch.setenv('FUNC_UNUSED', 'x')  # variable matching no parameter
+    assert func() == (4, 2)
+    monkeypatch.delenv('FUNC_A')
+    assert func() == (1, 2)
+    monkeypatch.delenv('FUNC_UNUSED')  # same size: a tracked variable goes,
+    monkeypatch.setenv('FUNC_B', '5')  # a relevant one appears
+    assert func() == (1, 5)
