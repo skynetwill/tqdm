@@ -157,6 +157,15 @@ class tqdm_notebook(std_tqdm):
 
         ltext, pbar, rtext = self.container.children
         pbar.value = self.n
+        if self.total:  # `total` may have changed since `__init__` (#688)
+            unit_scale = 1 if self.unit_scale is True else self.unit_scale or 1
+            total = self.total * unit_scale
+            if pbar.max != total:
+                pbar.max = total
+                if pbar.bar_style == 'info':  # no longer unknown total
+                    pbar.bar_style = ''
+                    if self.ncols is None:
+                        pbar.layout.width = None  # reset width
 
         if msg:
             msg = msg.replace(' ', '\u2007')  # fix html space padding
